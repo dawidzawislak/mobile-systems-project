@@ -1,4 +1,4 @@
-const CACHE_NAME = 'geo-route-pwa-v1';
+const CACHE_NAME = 'geo-route-pwa-v2';
 const ASSETS = [
     '/',
     '/index.html',
@@ -32,10 +32,15 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
     // Skip non-GET requests
     if (e.request.method !== 'GET') return;
-    
+
     // Skip API calls (always fetch from network)
-    if (e.request.url.includes('api.geoapify.com') || 
-        e.request.url.includes('maps.geoapify.com')) {
+    const url = new URL(e.request.url);
+
+    if (
+        url.hostname === 'api.geoapify.com' ||
+        url.hostname === 'maps.geoapify.com' ||
+        url.pathname.startsWith('/api/')
+    ) {
         return;
     }
 

@@ -58,6 +58,9 @@ const apiClient = axios.create({
 });
 
 export const API = {
+  ping: async (): Promise<void> => {
+    await apiClient.get("/api/ping");
+  },
   route: {
     uploadFiles: async (routeParams: RouteRequestParams) => {
       const formData = new FormData();
