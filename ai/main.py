@@ -52,6 +52,13 @@ def auth_headers() -> dict:
     return {"Authorization": f"Bearer {AI_KEY}"}
 RECOMMENDER_URL = os.getenv("RECOMMENDER_URL", "http://localhost:8001")
 
+@app.get("/ping", tags=["Health"])
+async def ping():
+    """Endpoint just to wake the service up on hostings with sleep mode."""
+    return {
+        "status": "ok",
+        "service": "ai-prediction-api"
+    }
 
 async def fetch_categories() -> Tuple[List[str], List[str]]:
     """
