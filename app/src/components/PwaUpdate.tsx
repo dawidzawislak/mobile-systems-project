@@ -65,7 +65,7 @@ export default function PwaUpdate() {
                     >
                         {status === "checking"
                             ? "Checking for updates..."
-                            : "Check for updates"}
+                            : "Check for updates v3"}
                     </button>
                 </>
             )}
