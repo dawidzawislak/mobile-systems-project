@@ -90,3 +90,36 @@ jobs:
 
             - name: Run Ruff
               run: ruff check "${{ matrix.directory }}"
+    docker:
+        name: Docker Build (${{ matrix.service }})
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - service: gateway
+                      context: .
+                      dockerfile: Dockerfile
+
+                    - service: ai
+                      context: ./ai
+                      dockerfile: ./ai/Dockerfile
+
+                    - service: recommender
+                      context: ./recommender
+                      dockerfile: ./recommender/Dockerfile
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v6
+              with:
+                  persist-credentials: false
+
+            - name: Build Docker image
+              run: |
+                  docker build \
+                      --file "${{ matrix.dockerfile }}" \
+                      --tag "tripplanner-${{ matrix.service }}:ci" \
+                      "${{ matrix.context }}"
