@@ -333,13 +333,21 @@ class RecommendationEngine:
             if has_default_match:
                 score += 3
             
-            suggestions.append((place, distance_km, score))
-        
-        # Sort by score descending
-        suggestions.sort(key=lambda x: x[2], reverse=True)
-        
-        # Return top suggestions
-        return [(place, dist) for place, dist, score in suggestions[:limit]]
+            suggestions.append(
+                (place, distance_km, score, has_preferred_food)
+            )
+
+        # Prioritize matching food preferences, then sort by score
+        suggestions.sort(
+            key=lambda suggestion: (suggestion[3], suggestion[2]),
+            reverse=True,
+        )
+
+        # Return top suggestions without internal ranking metadata
+        return [
+            (place, distance)
+            for place, distance, _, _ in suggestions[:limit]
+        ]
     
     def allocate_places_to_day(
         self,
