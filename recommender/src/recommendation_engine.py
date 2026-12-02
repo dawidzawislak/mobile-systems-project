@@ -9,6 +9,7 @@ from pymongo.database import Database
 from src.models import Location, DayRequest, Place, Restaurant, DaySchedule, TimelineItem
 from src.opening_hours_parser import OpeningHoursParser, calculate_travel_time
 from src.category_matching import matches_any_category, matches_category
+from src.activity_filter import is_activity_allowed
 
 
 class RecommendationEngine:
@@ -197,6 +198,13 @@ class RecommendationEngine:
             
             # Skip food places (they're handled separately as restaurants)
             if self.is_food_place(place):
+                continue
+
+            # Skip activities that were not explicitly requested
+            if not is_activity_allowed(
+                place.get("geoapify_categories") or [],
+                preferred_categories,
+            ):
                 continue
             
             # Check if place has required fields
