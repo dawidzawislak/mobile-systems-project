@@ -127,10 +127,10 @@ def test_later_opening_attraction_is_scheduled():
     assert len(timeline) == 2
 
     assert timeline[0].place.id == "park"
-    assert timeline[0].scheduled_time == "08:21"
+    assert timeline[0].scheduled_time == "08:22"
 
     assert timeline[1].place.id == "museum"
-    assert timeline[1].scheduled_time == "09:22"
+    assert timeline[1].scheduled_time == "09:24"
 
 def test_visit_is_shortened_to_closing_time():
     museum = make_place(
@@ -408,3 +408,134 @@ def test_generator_reserves_time_for_next_meal():
     assert day.total_meals == 1
     assert day.timeline[0].item_type == "meal"
     assert day.timeline[0].scheduled_time == "14:30"
+
+def test_return_time_is_reserved():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "24/7",
+    )
+
+    museum["lng"] = 19.950
+
+    park = make_place(
+        "park",
+        ["leisure.park"],
+        "24/7",
+    )
+
+    engine = make_engine(
+        [museum, park],
+        distance=2.0,
+    )
+
+    selected = engine.select_feasible_visit(
+        candidates=[(museum, 0.5), (park, 0.0)],
+        current_time=datetime(2026, 12, 2, 17, 0),
+        end_of_day=datetime(2026, 12, 2, 18, 30),
+        end_location=LOCATION,
+    )
+
+    assert selected is not None
+    assert selected[0]["id"] == "park"
+
+
+def test_generator_includes_return_travel_time():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "24/7",
+    )
+
+    museum["lng"] = 19.950
+
+    engine = make_engine(
+        [museum],
+        distance=1.0,
+    )
+
+    day = generate_test_day(
+        engine,
+        "16:00",
+        "18:00",
+        preferences=["entertainment.museum"],
+    )
+
+    assert len(day.timeline) == 1
+    assert day.start_time == "16:00"
+    assert day.timeline[0].scheduled_time == "16:15"
+    assert day.timeline[0].end_time == "17:15"
+
+    assert day.return_travel_time_min == 15
+    assert day.return_time == "17:30"
+
+
+def test_empty_itinerary_returns_directly_to_destination():
+    destination = Location(lat=50.061, lng=19.950)
+
+    engine = make_engine([], distance=1.0)
+
+    schedule = engine.generate_recommendations(
+        start_location=LOCATION,
+        end_location=destination,
+        days=[
+            DayRequest(
+                date="2026-12-02",
+                start_time="16:00",
+                end_time="18:00",
+                meals=[],
+            )
+        ],
+        preferred_categories=[],
+        food_preferences=[],
+    )
+
+    day = schedule[0]
+
+    assert day.timeline == []
+    assert day.return_time == "16:15"
+    assert day.return_travel_time_min == 15
+
+
+def test_impossible_direct_journey_is_rejected():
+    from src.recommendation_engine import InvalidItineraryError
+
+    destination = Location(lat=50.061, lng=19.980)
+
+    engine = make_engine([], distance=3.0)
+
+    with pytest.raises(InvalidItineraryError):
+        engine.generate_recommendations(
+            start_location=LOCATION,
+            end_location=destination,
+            days=[
+                DayRequest(
+                    date="2026-12-02",
+                    start_time="16:00",
+                    end_time="16:30",
+                    meals=[],
+                )
+            ],
+            preferred_categories=[],
+            food_preferences=[],
+        )
+
+
+def test_distant_attraction_is_rejected():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "24/7",
+    )
+
+    engine = make_engine([museum], distance=6.0)
+
+    candidates = engine.get_candidate_places(
+        current_location=LOCATION,
+        date=datetime(2026, 12, 2, 12, 0),
+        visited_ids=set(),
+        preferred_categories=["entertainment.museum"],
+        max_distance_km=5.0,
+    )
+
+    assert candidates == []

@@ -22,6 +22,8 @@ from src.schedule_policy import (
     get_attraction_duration_override,
 )
 
+class InvalidItineraryError(ValueError):
+    """Raised when an itinerary cannot meet basic travel constraints."""
 
 class RecommendationEngine:
     """Engine for generating place recommendations."""
@@ -163,7 +165,7 @@ class RecommendationEngine:
         date: datetime,
         visited_ids: Set[str],
         preferred_categories: List[str],
-        max_distance_km: float = 20.0
+        max_distance_km: float = 10.0
     ) -> List[Tuple[Dict, float, float]]:
         """
         Return preferred attractions first, followed by suitable fallbacks.
@@ -406,6 +408,29 @@ class RecommendationEngine:
         
         return allocated
 
+    def get_return_travel_time(
+        self,
+        current_location: Location,
+        end_location: Location,
+    ) -> int:
+        """Estimate travel time to the final destination."""
+
+        if (
+            current_location.lat == end_location.lat
+            and current_location.lng == end_location.lng
+        ):
+            return 0
+
+        distance = self.calculate_distance(
+            current_location,
+            {
+                "lat": end_location.lat,
+                "lng": end_location.lng,
+            },
+        )
+
+        return calculate_travel_time(distance)
+
     def select_feasible_visit(
         self,
         candidates: Iterable[Tuple[Dict, float]],
@@ -413,18 +438,42 @@ class RecommendationEngine:
         end_of_day: datetime,
         is_food: bool = False,
         latest_arrival: Optional[datetime] = None,
+        end_location: Optional[Location] = None,
+        visit_deadline: Optional[datetime] = None,
     ) -> Optional[Tuple[Dict, float, int, int]]:
-        """Select the highest-ranked candidate with a feasible visit."""
+        """Select the highest-ranked feasible visit."""
 
         for place, distance_km in candidates:
             travel_time = calculate_travel_time(distance_km)
             arrival_time = current_time + timedelta(minutes=travel_time)
+
             if latest_arrival is not None:
                 if arrival_time > latest_arrival:
                     continue
 
+            return_travel_time = 0
+
+            if end_location is not None:
+                return_travel_time = self.get_return_travel_time(
+                    Location(
+                        lat=place["lat"],
+                        lng=place["lng"],
+                    ),
+                    end_location,
+                )
+
+            latest_visit_end = end_of_day - timedelta(
+                minutes=return_travel_time
+            )
+
+            if visit_deadline is not None:
+                latest_visit_end = min(
+                    latest_visit_end,
+                    visit_deadline,
+                )
+
             remaining_minutes = int(
-                (end_of_day - arrival_time).total_seconds() // 60
+                (latest_visit_end - arrival_time).total_seconds() // 60
             )
 
             duration_override = (
@@ -448,7 +497,10 @@ class RecommendationEngine:
             else:
                 max_duration = (min_duration + max_duration) // 2
 
-            max_duration = min(max_duration, remaining_minutes)
+            max_duration = min(
+                max_duration,
+                remaining_minutes,
+            )
 
             if max_duration < min_duration or max_duration <= 0:
                 continue
@@ -491,38 +543,59 @@ class RecommendationEngine:
         end_location: Location,
         days: List[DayRequest],
         preferred_categories: List[str],
-        food_preferences: List[str]
+        food_preferences: List[str],
     ) -> List[DaySchedule]:
-        """
-        Generate complete recommendation schedule.
-        Attractions and meals are integrated - meals are inserted when appropriate,
-        and subsequent attractions use the meal location as the starting point.
-        
-        Returns:
-            List of DaySchedule objects for each day with timeline
-        """
+        """Generate feasible daily itineraries with return travel."""
+
         schedule = []
         visited_ids: Set[str] = set()
-        
+
+        direct_travel_time = self.get_return_travel_time(
+            start_location,
+            end_location,
+        )
+
         for day_request in days:
-            # Parse date and times
-            try:
-                current_date = datetime.strptime(day_request.date, "%Y-%m-%d").date()
-                day_start_time = datetime.strptime(day_request.start_time, "%H:%M").time()
-                day_end_time = datetime.strptime(day_request.end_time, "%H:%M").time()
-            except ValueError:
-                continue  # Skip invalid date/time format
-            
-            day_datetime = datetime.combine(current_date, day_start_time)
-            end_of_day = datetime.combine(current_date, day_end_time)
-            
-            # Calculate meal schedule for the day
+            current_date = datetime.strptime(
+                day_request.date,
+                "%Y-%m-%d",
+            ).date()
+
+            day_start_time = datetime.strptime(
+                day_request.start_time,
+                "%H:%M",
+            ).time()
+
+            day_end_time = datetime.strptime(
+                day_request.end_time,
+                "%H:%M",
+            ).time()
+
+            day_datetime = datetime.combine(
+                current_date,
+                day_start_time,
+            )
+
+            end_of_day = datetime.combine(
+                current_date,
+                day_end_time,
+            )
+
+            available_minutes = int(
+                (end_of_day - day_datetime).total_seconds() // 60
+            )
+
+            if direct_travel_time > available_minutes:
+                raise InvalidItineraryError(
+                    f"Insufficient travel time on {day_request.date}"
+                )
+
             meal_schedule = self.calculate_meal_schedule(
                 meal_types=day_request.meals,
                 day_start=day_datetime,
-                day_end=end_of_day
+                day_end=end_of_day,
             )
-            
+
             used_meals = set()
 
             meal_attempts = {
@@ -543,15 +616,13 @@ class RecommendationEngine:
                     meal_deadlines[meal_type] = window[2]
 
             next_meal_allowed = day_datetime
-            
-            # Generate integrated timeline
+
             current_location = start_location
-            current_time = datetime.combine(current_date, day_start_time)
-            
+            current_time = day_datetime
+            last_stop_end = day_datetime
+
             timeline = []
-            
-            # Main loop: add attractions and insert meals when appropriate
-            # Main loop: add attractions and insert meals when appropriate
+
             while current_time < end_of_day:
                 pending_meals = sorted(
                     (
@@ -576,9 +647,8 @@ class RecommendationEngine:
                 )
 
                 if meal_to_insert is not None:
-                    meal_time, meal_type = meal_to_insert
+                    _, meal_type = meal_to_insert
 
-                    # Get restaurant near current location
                     restaurant_tuples = self.get_restaurant_suggestions(
                         location=current_location,
                         meal_type=meal_type,
@@ -595,6 +665,7 @@ class RecommendationEngine:
                         end_of_day=end_of_day,
                         is_food=True,
                         latest_arrival=meal_deadlines[meal_type],
+                        end_location=end_location,
                     )
 
                     if selected_restaurant is not None:
@@ -604,109 +675,91 @@ class RecommendationEngine:
                             travel_time,
                             visit_duration,
                         ) = selected_restaurant
-                    
-                    # Get restaurant near current location
-                    restaurant_tuples = self.get_restaurant_suggestions(
-                        location=current_location,
-                        meal_type=meal_type,
-                        meal_time=current_time,
-                        visited_ids=visited_ids,
-                        food_preferences=food_preferences,
-                        max_distance_km=3.0,
-                        limit=None
-                    )
-                    
-                    selected_restaurant = self.select_feasible_visit(
-                        candidates=restaurant_tuples,
-                        current_time=current_time,
-                        end_of_day=end_of_day,
-                        is_food=True,
-                        latest_arrival=meal_deadlines[meal_type],
-                    )
 
-                    if selected_restaurant is not None:
-                        (
-                            rest_dict,
-                            distance_km,
-                            travel_time,
-                            visit_duration,
-                        ) = selected_restaurant
-                        
-                        # Add travel time
                         current_time += timedelta(minutes=travel_time)
+
                         next_meal_allowed = current_time + timedelta(
                             minutes=self.MIN_MEAL_SEPARATION_MINUTES
                         )
-                        
+
                         restaurant = Restaurant(
                             id=rest_dict.get("id", ""),
                             name=rest_dict.get("name", "Unknown"),
                             location=Location(
-                                lat=rest_dict.get("lat"),
-                                lng=rest_dict.get("lng")
+                                lat=rest_dict["lat"],
+                                lng=rest_dict["lng"],
                             ),
                             category=rest_dict.get("categories", []),
-                            geoapify_categories=rest_dict.get("geoapify_categories"),
+                            geoapify_categories=rest_dict.get(
+                                "geoapify_categories"
+                            ),
                             popularity=rest_dict.get("popularity"),
                             visit_duration_min=visit_duration,
                             distance_km=round(distance_km, 2),
                             opening_hours=rest_dict.get("opening_hours"),
                             travel_time_min=travel_time,
-                            formatted_address=rest_dict.get("formatted_address"),
+                            formatted_address=rest_dict.get(
+                                "formatted_address"
+                            ),
                             price_level=rest_dict.get("price_level"),
-                            meal_type=meal_type
+                            meal_type=meal_type,
                         )
-                        
+
                         meal_start = current_time.strftime("%H:%M")
-                        current_time += timedelta(minutes=visit_duration)
+
+                        current_time += timedelta(
+                            minutes=visit_duration
+                        )
+
                         meal_end = current_time.strftime("%H:%M")
-                        
-                        timeline.append(TimelineItem(
-                            item_type="meal",
-                            scheduled_time=meal_start,
-                            end_time=meal_end,
-                            place=None,
-                            restaurant=restaurant
-                        ))
-                        
+                        last_stop_end = current_time
+
+                        timeline.append(
+                            TimelineItem(
+                                item_type="meal",
+                                scheduled_time=meal_start,
+                                end_time=meal_end,
+                                place=None,
+                                restaurant=restaurant,
+                            )
+                        )
+
                         visited_ids.add(rest_dict.get("id"))
                         used_meals.add(meal_type)
-                        
-                        # IMPORTANT: Update location to restaurant for next attraction
-                        current_location = Location(
-                            lat=rest_dict.get("lat"),
-                            lng=rest_dict.get("lng")
-                        )
+
+                        current_location = restaurant.location
+
                         continue
-                    else:
-                        meal_attempts[meal_type] = (
-                            current_time + timedelta(minutes=15)
-                        )
-                        continue
-                
+
+                    meal_attempts[meal_type] = (
+                        current_time + timedelta(minutes=15)
+                    )
+
+                    continue
+
                 attraction_deadline = (
                     min(end_of_day, pending_meals[0][0])
                     if pending_meals
                     else end_of_day
                 )
 
-                
-                # Get candidates based on current location
                 candidates = self.get_candidate_places(
                     current_location=current_location,
                     date=current_time,
                     visited_ids=visited_ids,
                     preferred_categories=preferred_categories,
-                    max_distance_km=20.0
+                    max_distance_km=5.0,
                 )
-                
+
                 selected_attraction = self.select_feasible_visit(
                     candidates=(
                         (place, distance)
                         for place, distance, _ in candidates
                     ),
                     current_time=current_time,
-                    end_of_day=attraction_deadline,
+                    end_of_day=end_of_day,
+                    visit_deadline=attraction_deadline,
+                    end_location=end_location,
                 )
 
                 if selected_attraction is not None:
@@ -716,15 +769,15 @@ class RecommendationEngine:
                         travel_time,
                         visit_duration,
                     ) = selected_attraction
-                    # Add the attraction
+
                     current_time += timedelta(minutes=travel_time)
-                    
+
                     place = Place(
                         id=place_dict.get("id", ""),
                         name=place_dict.get("name", "Unknown"),
                         location=Location(
-                            lat=place_dict.get("lat"),
-                            lng=place_dict.get("lng")
+                            lat=place_dict["lat"],
+                            lng=place_dict["lng"],
                         ),
                         category=place_dict.get("categories", []),
                         popularity=place_dict.get("popularity"),
@@ -732,41 +785,62 @@ class RecommendationEngine:
                         distance_km=round(distance_km, 2),
                         opening_hours=place_dict.get("opening_hours"),
                         travel_time_min=travel_time,
-                        formatted_address=place_dict.get("formatted_address"),
-                        geoapify_categories=place_dict.get("geoapify_categories"),
-                        price_level=place_dict.get("price_level")
+                        formatted_address=place_dict.get(
+                            "formatted_address"
+                        ),
+                        geoapify_categories=place_dict.get(
+                            "geoapify_categories"
+                        ),
+                        price_level=place_dict.get("price_level"),
                     )
-                    
+
                     attraction_start = current_time.strftime("%H:%M")
-                    current_time += timedelta(minutes=visit_duration)
-                    attraction_end = current_time.strftime("%H:%M")
-                    
-                    timeline.append(TimelineItem(
-                        item_type="attraction",
-                        scheduled_time=attraction_start,
-                        end_time=attraction_end,
-                        place=place,
-                        restaurant=None
-                    ))
-                    
-                    visited_ids.add(place_dict.get("id"))
-                    
-                    # Update location to this place for next iteration
-                    current_location = Location(
-                        lat=place_dict.get("lat"),
-                        lng=place_dict.get("lng")
+
+                    current_time += timedelta(
+                        minutes=visit_duration
                     )
+
+                    attraction_end = current_time.strftime("%H:%M")
+                    last_stop_end = current_time
+
+                    timeline.append(
+                        TimelineItem(
+                            item_type="attraction",
+                            scheduled_time=attraction_start,
+                            end_time=attraction_end,
+                            place=place,
+                            restaurant=None,
+                        )
+                    )
+
+                    visited_ids.add(place_dict.get("id"))
+                    current_location = place.location
+
                 else:
                     current_time = min(
                         current_time + timedelta(minutes=15),
                         attraction_deadline,
                     )
-            
-            # Count attractions and meals
-            total_attractions = sum(1 for item in timeline if item.item_type == "attraction")
-            total_meals = sum(1 for item in timeline if item.item_type == "meal")
-            
-            # Create day schedule
+
+            return_travel_time = self.get_return_travel_time(
+                current_location,
+                end_location,
+            )
+
+            return_time = last_stop_end + timedelta(
+                minutes=return_travel_time
+            )
+
+            total_attractions = sum(
+                1 for item in timeline
+                if item.item_type == "attraction"
+            )
+
+            total_meals = sum(
+                1 for item in timeline
+                if item.item_type == "meal"
+            )
+
             day_schedule = DaySchedule(
                 date=current_date.strftime("%Y-%m-%d"),
                 start_location=start_location,
@@ -781,8 +855,11 @@ class RecommendationEngine:
                     )
                     if meal_type not in used_meals
                 ],
+                start_time=day_datetime.strftime("%H:%M"),
+                return_time=return_time.strftime("%H:%M"),
+                return_travel_time_min=return_travel_time,
             )
-            
+
             schedule.append(day_schedule)
-        
+
         return schedule

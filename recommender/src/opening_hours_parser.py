@@ -14,6 +14,7 @@ from datetime import datetime, time, timedelta
 from enum import Enum
 from typing import Optional, Dict, List, Tuple
 from zoneinfo import ZoneInfo
+from math import ceil
 
 from opening_hours import OpeningHours, ParserError, State
 
@@ -349,4 +350,4 @@ def calculate_travel_time(distance_km: float) -> int:
     Returns:
         Travel time in minutes
     """
-    return int(distance_km * 15)
+    return ceil(max(0.0, distance_km) * 15)

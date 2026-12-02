@@ -184,3 +184,20 @@ def test_continuous_open_minutes(
         datetime.fromisoformat(f"2026-12-02T{start}"),
         max_minutes,
     ) == expected
+
+@pytest.mark.parametrize(
+    ("distance", "expected"),
+    [
+        (0.0, 0),
+        (0.01, 1),
+        (0.03, 1),
+        (0.1, 2),
+        (0.5, 8),
+        (1.0, 15),
+        (3.0, 45),
+    ],
+)
+def test_travel_time_estimation(distance, expected):
+    from src.opening_hours_parser import calculate_travel_time
+
+    assert calculate_travel_time(distance) == expected

@@ -25,7 +25,12 @@ def make_place(
     }
 
 
-def rank_places(places, preferences, visited_ids=None):
+def rank_places(
+    places,
+    preferences,
+    visited_ids=None,
+    max_distance_km=20.0,
+):
     db = Mock()
     db.places.find.return_value = places
 
@@ -45,6 +50,7 @@ def rank_places(places, preferences, visited_ids=None):
         date=datetime(2026, 12, 2, 12, 0),
         visited_ids=visited_ids or set(),
         preferred_categories=preferences,
+        max_distance_km=20.0,
     )
 
     return [place["id"] for place, _, _ in candidates]

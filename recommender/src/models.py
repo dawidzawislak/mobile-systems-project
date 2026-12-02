@@ -4,30 +4,63 @@ Pydantic models for recommendation API.
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 from datetime import datetime
-
+from typing import List, Optional, Dict, Any, Literal
+from pydantic import BaseModel, Field, model_validator
+from datetime import datetime
 
 class Location(BaseModel):
     """Geographic location."""
-    lat: float = Field(..., description="Latitude")
-    lng: float = Field(..., description="Longitude")
+
+    lat: float = Field(
+        ...,
+        ge=-90,
+        le=90,
+        allow_inf_nan=False,
+        description="Latitude",
+    )
+
+    lng: float = Field(
+        ...,
+        ge=-180,
+        le=180,
+        allow_inf_nan=False,
+        description="Longitude",
+    )
 
 
 class DayRequest(BaseModel):
     """Configuration for a single day of the trip."""
-    date: str = Field(..., description="Date in YYYY-MM-DD format")
-    start_time: str = Field(..., description="Trip start time for this day in HH:MM format")
-    end_time: str = Field(..., description="Trip end time for this day in HH:MM format")
-    meals: List[str] = Field(
-        default=[],
-        description="List of meal types for this day: breakfast, lunch, dinner, supper"
-    )
+
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    start_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
+    end_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
+
+    meals: List[
+        Literal["breakfast", "lunch", "dinner", "supper"]
+    ] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_day(self):
+        datetime.strptime(self.date, "%Y-%m-%d")
+
+        start = datetime.strptime(self.start_time, "%H:%M").time()
+        end = datetime.strptime(self.end_time, "%H:%M").time()
+
+        if end <= start:
+            raise ValueError("End time must be later than start time")
+
+        return self
 
 
 class RecommendRequest(BaseModel):
     """Request model for recommendations."""
     start_location: Location = Field(..., description="Starting location coordinates")
     end_location: Location = Field(..., description="Ending location coordinates")
-    days: List[DayRequest] = Field(..., description="Configuration for each day of the trip")
+    days: List[DayRequest] = Field(
+        ...,
+        min_length=1,
+        description="Configuration for each day of the trip",
+    )
     preferred_categories: List[str] = Field(
         default=[],
         description="Preferred place categories (e.g., 'history', 'architecture', 'art')"
@@ -82,15 +115,22 @@ class TimelineItem(BaseModel):
 
 class DaySchedule(BaseModel):
     """Schedule for a single day."""
-    date: str = Field(..., description="Date in YYYY-MM-DD format")
-    start_location: Location = Field(..., description="Starting location for this day")
-    end_location: Location = Field(..., description="Ending location for this day (usually home)")
-    timeline: List[TimelineItem] = Field(..., description="Chronological timeline of attractions and meals")
-    total_attractions: int = Field(..., description="Number of attractions in this day")
-    total_meals: int = Field(..., description="Number of meals in this day")
-    unscheduled_meals: List[str] = Field(
-        default_factory=list,
-        description="Requested meals that could not be scheduled",
+
+    date: str
+    start_location: Location
+    end_location: Location
+    timeline: List[TimelineItem]
+    total_attractions: int
+    total_meals: int
+
+    unscheduled_meals: List[str] = Field(default_factory=list)
+
+    start_time: Optional[str] = None
+    return_time: Optional[str] = None
+
+    return_travel_time_min: Optional[int] = Field(
+        default=None,
+        ge=0,
     )
 
 

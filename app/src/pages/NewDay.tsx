@@ -52,7 +52,18 @@ export default function NewDay() {
     e.preventDefault();
   };
 
+  const dayError = !formData.date
+    ? "Select a date."
+    : !formData.startHour || !formData.endHour
+      ? "Select both start and end times."
+      : formData.endHour <= formData.startHour
+        ? "End time must be later than start time."
+        : null;
+
   const saveDay = () => {
+    if (dayError) {
+      return;
+    }
     if (id === "new" || !id) {
       // Add new day
       setPlanDays([...planDays, formData as PlanDay]);
@@ -75,6 +86,7 @@ export default function NewDay() {
       header={isEditing ? "Edit day plan" : "New day plan"}
       buttonNext={isEditing ? "Save" : "Add"}
       buttonNextAction={saveDay}
+      buttonNextDisabled={Boolean(dayError)}
       buttonBack="Back"
       buttonBackAction={() => navigate("/plan")}
     >
@@ -168,6 +180,14 @@ export default function NewDay() {
             </div>
           ))}
         </div>
+        {dayError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-700"
+          >
+            {dayError}
+          </div>
+        )}
       </form>
     </Content>
   );
