@@ -259,10 +259,13 @@ class RecommendationEngine:
             if distance_km > max_distance_km:
                 continue
 
+            travel_time = calculate_travel_time(distance_km)
+            arrival_time = date + timedelta(minutes=travel_time)
+
             opening_hours = place.get("opening_hours")
             opening_status = self.parser.get_status(
                 opening_hours,
-                date,
+                arrival_time,
             )
 
             if opening_status == OpeningStatus.CLOSED:
@@ -353,7 +356,14 @@ class RecommendationEngine:
                 continue
             
             # Check if open at meal time
-            if not self.parser.is_open(place.get("opening_hours"), meal_time):
+            # Check whether the restaurant is open upon arrival
+            travel_time = calculate_travel_time(distance_km)
+            arrival_time = meal_time + timedelta(minutes=travel_time)
+
+            if not self.parser.is_open(
+                place.get("opening_hours"),
+                arrival_time,
+            ):
                 continue
             
             # Check meal suitability
@@ -592,7 +602,7 @@ class RecommendationEngine:
                 # Get candidates based on current location
                 candidates = self.get_candidate_places(
                     current_location=current_location,
-                    date=day_datetime,
+                    date=current_time,
                     visited_ids=visited_ids,
                     preferred_categories=preferred_categories,
                     max_distance_km=20.0
