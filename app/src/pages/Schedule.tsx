@@ -62,6 +62,24 @@ export default function Schedule() {
         <Heading level={2} className="mb-6 text-center tracking-wider">
           Plan for {formatDate(currentDaySchedule.date)}
         </Heading>
+        {(currentDaySchedule.unscheduled_meals?.length ?? 0) > 0 && (
+          <div
+            role="status"
+            className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900"
+          >
+            <div className="font-semibold">
+              Some meals could not be scheduled
+            </div>
+
+            <div className="mt-1 text-sm capitalize">
+              {currentDaySchedule.unscheduled_meals?.join(", ")}
+            </div>
+
+            <p className="mt-2 text-sm">
+              No suitable meal stop could be fitted into your itinerary.
+            </p>
+          </div>
+        )}
 
         {/* Timeline */}
         <div className="relative">
@@ -74,12 +92,15 @@ export default function Schedule() {
             <div className="flex-1">
               <div className="bg-green-100 rounded-lg p-4 shadow-sm border-2 border-green-500">
                 <div className="font-bold text-lg mb-1">🏠 Start</div>
-                {currentDaySchedule.timeline.length > 0 && (
+                {currentDaySchedule.start_time ? (
                   <div className="text-sm text-gray-500 mt-2">
-                    {currentDaySchedule.timeline[0].scheduled_time} - Start of
-                    route
+                    {currentDaySchedule.start_time} - Start of route
                   </div>
-                )}
+                ) : currentDaySchedule.timeline.length > 0 ? (
+                  <div className="text-sm text-gray-500 mt-2">
+                    First stop: {currentDaySchedule.timeline[0].scheduled_time}
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -106,14 +127,22 @@ export default function Schedule() {
             <div className="flex-1">
               <div className="bg-red-100 rounded-lg p-4 shadow-sm border-2 border-red-500">
                 <div className="font-bold text-lg mb-1">🏁 Return home</div>
-                {currentDaySchedule.timeline.length > 0 && (
-                  <div className="text-sm text-gray-500 mt-2">
-                    {
-                      currentDaySchedule.timeline[
-                        currentDaySchedule.timeline.length - 1
-                      ].end_time
-                    }{" "}
-                    - End of route
+                {currentDaySchedule.return_time ? (
+                  <div className="mt-2 text-sm text-gray-600">
+                    <div>
+                      {currentDaySchedule.return_time} - Estimated end of route
+                    </div>
+
+                    {currentDaySchedule.return_travel_time_min != null && (
+                      <div className="mt-1">
+                        Estimated return walk:{" "}
+                        {currentDaySchedule.return_travel_time_min} min
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-2 text-sm text-gray-500">
+                    Return time unavailable
                   </div>
                 )}
               </div>

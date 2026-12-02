@@ -8,7 +8,10 @@ from pymongo import MongoClient
 from contextlib import asynccontextmanager
 
 from src.models import RecommendRequest, RecommendResponse, DaySchedule
-from src.recommendation_engine import RecommendationEngine
+from src.recommendation_engine import (
+    RecommendationEngine,
+    InvalidItineraryError,
+)
 
 
 # Global database client
@@ -138,6 +141,11 @@ def get_recommendations(request: RecommendRequest):
         
     except HTTPException:
         raise
+    except InvalidItineraryError as e:
+        raise HTTPException(
+            status_code=422,
+            detail=str(e),
+        ) from e
     except Exception as e:
         raise HTTPException(
             status_code=500,
