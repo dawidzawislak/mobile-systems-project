@@ -1,0 +1,74 @@
+{
+  "attractions": {
+    "categories": "entertainment,leisure,natural,national_park,tourism,sport,religion,beach",
+    "offset": 442,
+    "done": true,
+    "updated_at": "2026-12-02 19:44:56"
+  },
+  "catering": {
+    "categories": "catering",
+    "offset": 2507,
+    "done": true,
+    "updated_at": "2026-12-02 19:53:18"
+  },
+  "tourism": {
+    "categories": "tourism",
+    "offset": 432,
+    "done": true,
+    "updated_at": "2026-12-02 20:04:24"
+  },
+  "religion": {
+    "categories": "religion",
+    "offset": 346,
+    "done": true,
+    "updated_at": "2026-12-02 20:04:46"
+  },
+  "heritage": {
+    "categories": "heritage",
+    "offset": 146,
+    "done": true,
+    "updated_at": "2026-12-02 20:04:54"
+  },
+  "building_historic": {
+    "categories": "building.historic",
+    "offset": 351,
+    "done": true,
+    "updated_at": "2026-12-02 20:05:30"
+  },
+  "entertainment": {
+    "categories": "entertainment",
+    "offset": 240,
+    "done": true,
+    "updated_at": "2026-12-02 20:05:46"
+  },
+  "leisure": {
+    "categories": "leisure",
+    "offset": 4489,
+    "done": true,
+    "updated_at": "2026-12-02 20:07:07"
+  },
+  "natural": {
+    "categories": "natural",
+    "offset": 4887,
+    "done": true,
+    "updated_at": "2026-12-02 20:08:24"
+  },
+  "national_park": {
+    "categories": "national_park",
+    "offset": 0,
+    "done": true,
+    "updated_at": "2026-12-02 20:08:25"
+  },
+  "sport": {
+    "categories": "sport",
+    "offset": 5,
+    "done": true,
+    "updated_at": "2026-12-02 20:08:26"
+  },
+  "beach": {
+    "categories": "beach",
+    "offset": 4,
+    "done": true,
+    "updated_at": "2026-12-02 20:08:27"
+  }
+}
