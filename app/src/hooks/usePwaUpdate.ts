@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRegisterSW } from "virtual:pwa-register/react";
 
 type UpdateStatus =
@@ -14,6 +14,18 @@ export function usePwaUpdate() {
 
     const [status, setStatus] = useState<UpdateStatus>("idle");
     const [isRegistered, setIsRegistered] = useState(false);
+
+    useEffect(() => {
+        if (status !== "up-to-date") {
+            return;
+        }
+
+        const timeout = window.setTimeout(() => {
+            setStatus("idle");
+        }, 3000);
+
+        return () => window.clearTimeout(timeout);
+    }, [status]);
 
     const {
         needRefresh: [needRefresh],
