@@ -1,7 +1,9 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Response
 from fastapi.middleware.cors import CORSMiddleware
 import httpx
 import os
+
+import asyncio
 
 app = FastAPI(
     title="LOCAL ROUTE API"
@@ -24,6 +26,25 @@ AI_SERVICE_URL = os.getenv("AI_SERVICE_URL", "http://localhost:8002")
 def health_check():
     return {"status": "ok"}
 
+async def wake_up_services():
+    """Send a single wake-up request to each microservice."""
+    async with httpx.AsyncClient(timeout=90.0) as client:
+        await asyncio.gather(
+            client.get(f"{RECOMMENDER_URL.rstrip('/')}/ping"),
+            client.get(f"{AI_SERVICE_URL.rstrip('/')}/ping"),
+            return_exceptions=True
+        )
+
+
+@app.get("/api/ping", status_code=204, tags=["Health"])
+async def ping(background_tasks: BackgroundTasks):
+    """Trigger microservice wake-up in the background."""
+    background_tasks.add_task(wake_up_services)
+
+    return Response(
+        status_code=204,
+        headers={"Cache-Control": "no-store"}
+    )
 
 @app.post("/api/recommend")
 async def get_recommendations(request: dict):

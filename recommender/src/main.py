@@ -59,6 +59,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.get("/ping", tags=["Health"])
+async def ping():
+    """Endpoint just to wake the service up on hostings with sleep mode."""
+    return {
+        "status": "ok",
+        "service": "recommender"
+    }
 
 @app.get("/")
 def health_check():
