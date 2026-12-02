@@ -1,4 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
+import PwaUpdate from "./PwaUpdate";
 
 const STEPS = [
   { label: "Location", match: (p: string) => p === "/home" },
@@ -44,34 +45,32 @@ function Stepper({ current }: { current: number }) {
 }
 
 export default function Header() {
-  const { pathname } = useLocation();
-  const currentStep = STEPS.findIndex((s) => s.match(pathname));
+    const { pathname } = useLocation();
+    const currentStep = STEPS.findIndex((s) => s.match(pathname));
 
-  return (
-    <header className="flex-shrink-0 bg-white border-b border-gray-200 pt-[env(safe-area-inset-top)]">
-      <div className="h-16 px-4 flex items-center">
-        <Link to="/" className="flex items-center gap-2">
-          <span className="w-9 h-9 rounded-xl bg-orange-600 flex items-center justify-center text-white">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" />
-              <circle cx="12" cy="9.5" r="2.5" />
-            </svg>
-          </span>
-          <span className="text-xl font-bold tracking-tight text-gray-700">
-            Trip<span className="text-orange-600">Planner</span>
-          </span>
-        </Link>
-      </div>
-      {currentStep !== -1 && <Stepper current={currentStep} />}
-    </header>
-  );
+    return (
+        <header className="relative z-[2000] flex-shrink-0 bg-white border-b border-gray-200 pt-[env(safe-area-inset-top)]">
+            <div className="h-16 px-4 flex items-center justify-between gap-3">
+                <Link to="/" className="flex items-center gap-2">
+                    <img
+                        src="/icon-192.png"
+                        alt="TripPlanner logo"
+                        width={36}
+                        height={36}
+                        className="w-9 h-9 rounded-xl object-contain"
+                    />
+
+                    <span className="text-xl font-bold tracking-tight text-gray-700">
+                        Trip<span className="text-orange-600">Planner</span>
+                    </span>
+                </Link>
+
+                <PwaUpdate />
+            </div>
+
+            {currentStep !== -1 && (
+                <Stepper current={currentStep} />
+            )}
+        </header>
+    );
 }
