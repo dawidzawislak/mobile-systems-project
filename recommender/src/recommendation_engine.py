@@ -14,6 +14,22 @@ from src.activity_filter import is_activity_allowed
 
 class RecommendationEngine:
     """Engine for generating place recommendations."""
+
+    FALLBACK_CATEGORIES = (
+        "tourism",
+        "heritage",
+        "entertainment.museum",
+        "entertainment.culture",
+        "leisure.park",
+    )
+
+    FALLBACK_EXCLUDED_CATEGORIES = (
+        "adult",
+        "healthcare",
+        "service",
+        "no_access",
+        "access_limited.private",
+    )
     
     # Minimum separation between meals in minutes
     MIN_MEAL_SEPARATION_MINUTES = 120
@@ -127,14 +143,16 @@ class RecommendationEngine:
         preferred_categories: List[str]
     ) -> float:
         """
-        Calculate score for a place with strong distance weighting.
-        Now uses geoapify_categories for matching.
-        
-        Scoring formula prioritizes proximity:
-        - If geoapify_category matches preferences: score = 50 + popularity * 3 - distance_km * 10
-        - Otherwise (fallback): score = popularity * 1 - distance_km * 15
-        
-        This heavily favors nearby places while still respecting user preferences.
+        Calculate an attraction score based on popularity and distance.
+
+        Preferred attractions:
+            score = 100 + popularity * 3 - distance_km * 10
+
+        Fallback attractions:
+            score = popularity - distance_km * 15
+
+        Scores determine the ranking within each candidate group.
+        Preferred attractions are ranked ahead of fallbacks separately.
         """
         popularity = place.get("popularity", 5)
         place_geoapify_categories = place.get("geoapify_categories", [])
@@ -179,63 +197,93 @@ class RecommendationEngine:
         max_distance_km: float = 20.0
     ) -> List[Tuple[Dict, float, float]]:
         """
-        Get candidate places based on distance from current location.
-        Two-stage recommendation: first from start, then from previous place.
-        
+        Return preferred attractions first, followed by suitable fallbacks.
+
+        Candidates within each group are ranked by score.
+
         Returns:
-            List of tuples (place_dict, distance_km, score)
+            List of tuples (place_dict, distance_km, score).
         """
-        candidates = []
-        
-        # Query all places (we'll filter in memory for simplicity)
-        # In production, use MongoDB $geoNear for better performance
+        preferred_candidates = []
+        fallback_candidates = []
+
         all_places = list(self.db.places.find())
-        
+
         for place in all_places:
-            # Skip if already visited
             if place.get("id") in visited_ids:
                 continue
-            
-            # Skip food places (they're handled separately as restaurants)
+
             if self.is_food_place(place):
                 continue
 
-            # Skip activities that were not explicitly requested
-            if not is_activity_allowed(
-                place.get("geoapify_categories") or [],
-                preferred_categories,
-            ):
+            categories = place.get("geoapify_categories") or []
+
+            if not is_activity_allowed(categories, preferred_categories):
                 continue
-            
-            # Check if place has required fields
+
+            category_match = matches_any_category(
+                categories,
+                preferred_categories,
+            )
+
+            # Only suitable tourist attractions may be used as fallbacks.
+            if not category_match:
+                if not matches_any_category(
+                    categories,
+                    self.FALLBACK_CATEGORIES,
+                ):
+                    continue
+
+                if matches_any_category(
+                    categories,
+                    self.FALLBACK_EXCLUDED_CATEGORIES,
+                ):
+                    continue
+
             if not place.get("lat") or not place.get("lng"):
                 continue
-            
-            # Calculate distance from current location (start or last visited)
+
             distance_km = self.calculate_distance(
                 current_location,
-                {"lat": place["lat"], "lng": place["lng"]}
+                {
+                    "lat": place["lat"],
+                    "lng": place["lng"],
+                },
             )
-            
-            # Skip if too far
+
             if distance_km > max_distance_km:
                 continue
-            
-            # Check if open at any point during the requested time window
-            # We'll check if the place is open at the start time of the day
-            # Note: 'date' is a datetime object with the day's start time
-            if not self.parser.is_open(place.get("opening_hours"), date):
+
+            if not self.parser.is_open(
+                place.get("opening_hours"),
+                date,
+            ):
                 continue
-            
-            # Calculate score
-            score = self.score_place(place, distance_km, preferred_categories)
-            
-            candidates.append((place, distance_km, score))
-        
-        # Sort by score descending
-        candidates.sort(key=lambda x: x[2], reverse=True)
-        
-        return candidates
+
+            score = self.score_place(
+                place,
+                distance_km,
+                preferred_categories,
+            )
+
+            candidate = (place, distance_km, score)
+
+            if category_match:
+                preferred_candidates.append(candidate)
+            else:
+                fallback_candidates.append(candidate)
+
+        preferred_candidates.sort(
+            key=lambda candidate: candidate[2],
+            reverse=True,
+        )
+
+        fallback_candidates.sort(
+            key=lambda candidate: candidate[2],
+            reverse=True,
+        )
+
+        return preferred_candidates + fallback_candidates
     
     def get_restaurant_suggestions(
         self,
