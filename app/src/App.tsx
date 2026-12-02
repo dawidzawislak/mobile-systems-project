@@ -7,7 +7,6 @@ import ChooseCategories from "./pages/ChooseCategories";
 import Map from "./pages/Map";
 import HomePage from "./pages/HomePage";
 import Header from "./components/Header";
-import PwaUpdate from "./components/PwaUpdate";
 
 export default function App() {
   return (
@@ -26,8 +25,6 @@ export default function App() {
             <Route path="/details/:id" element={<></>} />
           </Routes>
         </main>
-
-        <PwaUpdate />
       </div>
     </Router>
   );
