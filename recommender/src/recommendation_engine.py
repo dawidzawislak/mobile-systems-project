@@ -8,6 +8,7 @@ from pymongo.database import Database
 
 from src.models import Location, DayRequest, Place, Restaurant, DaySchedule, TimelineItem
 from src.opening_hours_parser import OpeningHoursParser, calculate_travel_time
+from src.category_matching import matches_any_category, matches_category
 
 
 class RecommendationEngine:
@@ -139,15 +140,10 @@ class RecommendationEngine:
         
         # Check if any geoapify_category matches preferred categories
         # We check for substring match (e.g., "tourism.attraction" matches "tourism")
-        category_match = False
-        if preferred_categories:
-            for pref_cat in preferred_categories:
-                for geo_cat in place_geoapify_categories:
-                    if pref_cat in geo_cat or geo_cat.startswith(pref_cat):
-                        category_match = True
-                        break
-                if category_match:
-                    break
+        category_match = matches_any_category(
+            place_geoapify_categories,
+            preferred_categories,
+        )
         
         if category_match:
             # Good bonus for preferred categories, but distance is heavily weighted
@@ -168,7 +164,7 @@ class RecommendationEngine:
             return True
         
         for geo_cat in geoapify_categories:
-            if "catering" in geo_cat:
+            if matches_category(geo_cat, "catering"):
                 return True
         
         return False
@@ -305,39 +301,30 @@ class RecommendationEngine:
             
             place_food_categories = place.get('geoapify_categories', [])
             
-            # If user has food preferences, filter strictly by them
-            if food_preferences:
-                has_preferred_food = any(
-                    pref in place_food_categories for pref in food_preferences
-                )
-                # If user specified preferences but place doesn't match, skip it
-                if not has_preferred_food:
-                    # Check if it at least matches default preferences for this meal type
-                    meal_defaults = default_preferences.get(meal_type.lower(), [])
-                    has_default_match = any(
-                        any(cat.startswith(default) for default in meal_defaults)
-                        for cat in place_food_categories
-                    )
-                    # Skip if doesn't match user preferences and not a default type
-                    if not has_default_match:
-                        continue
-            
-            # Calculate base score
-            popularity = place.get('popularity', 5)
-            score = (popularity * 2) - (distance_km * 1)
-            
-            # Highest priority: User's food preferences (if specified)
-            if food_preferences:
-                if any(pref in place_food_categories for pref in food_preferences):
-                    score += 8  # Strong bonus for user preferences
-            
-            # Secondary priority: Default meal type preferences
             meal_defaults = default_preferences.get(meal_type.lower(), [])
+
+            has_preferred_food = matches_any_category(
+                place_food_categories,
+                food_preferences,
+            )
+
+            has_default_match = matches_any_category(
+                place_food_categories,
+                meal_defaults,
+            )
+
+            if food_preferences and not has_preferred_food and not has_default_match:
+                continue
+
+            popularity = place.get("popularity", 5)
+            score = (popularity * 2) - distance_km
+
+            if has_preferred_food:
+                score += 8
+
             for cat in place_food_categories:
-                for default_pref in meal_defaults:
-                    if cat.startswith(default_pref):
-                        score += 3  # Moderate bonus for meal type match
-                        break
+                if matches_any_category([cat], meal_defaults):
+                    score += 3
             
             suggestions.append((place, distance_km, score))
         
