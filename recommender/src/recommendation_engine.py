@@ -330,9 +330,8 @@ class RecommendationEngine:
             if has_preferred_food:
                 score += 8
 
-            for cat in place_food_categories:
-                if matches_any_category([cat], meal_defaults):
-                    score += 3
+            if has_default_match:
+                score += 3
             
             suggestions.append((place, distance_km, score))
         
