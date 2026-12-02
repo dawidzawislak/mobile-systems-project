@@ -159,3 +159,41 @@ def test_no_valid_candidates_returns_empty_list():
         [gym, house],
         ["entertainment.museum"],
     ) == []
+
+def test_outdoor_attraction_with_missing_hours_is_allowed():
+    park = make_place(
+        "park",
+        ["leisure.park"],
+        opening_hours=None,
+    )
+
+    assert rank_places(
+        [park],
+        ["leisure.park"],
+    ) == ["park"]
+
+
+def test_indoor_attraction_with_missing_hours_is_rejected():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        opening_hours=None,
+    )
+
+    assert rank_places(
+        [museum],
+        ["entertainment.museum"],
+    ) == []
+
+
+def test_explicitly_closed_outdoor_attraction_is_rejected():
+    park = make_place(
+        "park",
+        ["leisure.park"],
+        opening_hours="closed",
+    )
+
+    assert rank_places(
+        [park],
+        ["leisure.park"],
+    ) == []

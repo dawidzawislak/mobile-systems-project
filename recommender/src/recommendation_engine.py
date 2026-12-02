@@ -7,9 +7,14 @@ from haversine import haversine, Unit
 from pymongo.database import Database
 
 from src.models import Location, DayRequest, Place, Restaurant, DaySchedule, TimelineItem
-from src.opening_hours_parser import OpeningHoursParser, calculate_travel_time
+from src.opening_hours_parser import (
+    OpeningHoursParser,
+    OpeningStatus,
+    calculate_travel_time,
+)
 from src.category_matching import matches_any_category, matches_category
 from src.activity_filter import is_activity_allowed
+from src.availability_policy import can_assume_outdoor_access
 
 
 class RecommendationEngine:
@@ -254,11 +259,21 @@ class RecommendationEngine:
             if distance_km > max_distance_km:
                 continue
 
-            if not self.parser.is_open(
-                place.get("opening_hours"),
+            opening_hours = place.get("opening_hours")
+            opening_status = self.parser.get_status(
+                opening_hours,
                 date,
-            ):
+            )
+
+            if opening_status == OpeningStatus.CLOSED:
                 continue
+
+            if opening_status == OpeningStatus.UNKNOWN:
+                if not can_assume_outdoor_access(
+                    categories,
+                    opening_hours,
+                ):
+                    continue
 
             score = self.score_place(
                 place,
