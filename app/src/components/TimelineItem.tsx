@@ -48,7 +48,10 @@ export default function TimelineItem({
         )}
 
         {/* Dot */}
-        <div className="w-3 h-3 rounded-full bg-gray-600 border-2 border-white z-10"></div>
+        <div
+          className={`w-3 h-3 rounded-full border-2 border-white z-10 ${isMeal ? "bg-red-600" : "bg-gray-600"
+            }`}
+        />
 
         {/* Bottom line */}
         {!isLast && <div className="w-0.5 flex-1 bg-gray-300 mt-1"></div>}
@@ -66,8 +69,11 @@ export default function TimelineItem({
         )}
 
         {/* Main card */}
-        <div 
-          className="bg-gray-200 rounded-lg p-4 shadow-sm cursor-pointer hover:bg-gray-300 transition-colors"
+        <div
+          className={`rounded-lg p-4 shadow-sm cursor-pointer transition-colors ${isMeal
+              ? "bg-red-100 hover:bg-red-200"
+              : "bg-gray-200 hover:bg-gray-300"
+            }`}
           onClick={onClick}
         >
           <div className="flex items-center justify-between mb-2">
