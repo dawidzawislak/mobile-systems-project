@@ -18,3 +18,8 @@ build/
 venv/
 env/
 .venv/
+# ETL: surowe dane i stan pobierania (wznawianie)
+data/krakow_places_raw.jsonl
+data/*_fetch_state.json
+data/*.tmp
+.DS_Store
