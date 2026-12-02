@@ -88,6 +88,10 @@ class DaySchedule(BaseModel):
     timeline: List[TimelineItem] = Field(..., description="Chronological timeline of attractions and meals")
     total_attractions: int = Field(..., description="Number of attractions in this day")
     total_meals: int = Field(..., description="Number of meals in this day")
+    unscheduled_meals: List[str] = Field(
+        default_factory=list,
+        description="Requested meals that could not be scheduled",
+    )
 
 
 class RecommendResponse(BaseModel):

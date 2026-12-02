@@ -297,3 +297,114 @@ def test_generator_selects_feasible_fallback_restaurant():
     assert len(schedule[0].timeline) == 1
     assert schedule[0].timeline[0].restaurant.id == "french"
     assert schedule[0].timeline[0].end_time == "19:00"
+
+def generate_test_day(
+    engine,
+    start,
+    end,
+    meals=None,
+    preferences=None,
+):
+    schedule = engine.generate_recommendations(
+        start_location=LOCATION,
+        end_location=LOCATION,
+        days=[
+            DayRequest(
+                date="2026-12-02",
+                start_time=start,
+                end_time=end,
+                meals=meals or [],
+            )
+        ],
+        preferred_categories=preferences or [],
+        food_preferences=[],
+    )
+
+    return schedule[0]
+
+
+def test_generator_waits_for_attraction_to_open():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "10:00-18:00",
+    )
+
+    engine = make_engine([museum], distance=0.0)
+
+    day = generate_test_day(
+        engine,
+        "09:00",
+        "11:00",
+        preferences=["entertainment.museum"],
+    )
+
+    assert len(day.timeline) == 1
+    assert day.timeline[0].scheduled_time == "10:00"
+
+
+def test_generator_retries_unavailable_meal():
+    restaurant = make_place(
+        "restaurant",
+        ["catering.restaurant"],
+        "19:00-23:00",
+    )
+
+    engine = make_engine([restaurant], distance=0.0)
+
+    day = generate_test_day(
+        engine,
+        "18:00",
+        "20:30",
+        meals=["supper"],
+    )
+
+    assert day.total_meals == 1
+    assert day.timeline[0].scheduled_time == "19:00"
+    assert day.unscheduled_meals == []
+
+
+def test_generator_reports_unscheduled_meals():
+    engine = make_engine([], distance=0.0)
+
+    day = generate_test_day(
+        engine,
+        "08:00",
+        "12:00",
+        meals=["breakfast", "supper"],
+    )
+
+    assert day.total_meals == 0
+    assert day.unscheduled_meals == ["breakfast", "supper"]
+
+
+def test_generator_reserves_time_for_next_meal():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "24/7",
+    )
+    museum["avg_visit_time"] = "90-120 min"
+
+    restaurant = make_place(
+        "restaurant",
+        ["catering.restaurant"],
+        "24/7",
+    )
+
+    engine = make_engine(
+        [museum, restaurant],
+        distance=0.0,
+    )
+
+    day = generate_test_day(
+        engine,
+        "13:30",
+        "16:30",
+        meals=["dinner"],
+        preferences=["entertainment.museum"],
+    )
+
+    assert day.total_meals == 1
+    assert day.timeline[0].item_type == "meal"
+    assert day.timeline[0].scheduled_time == "14:30"

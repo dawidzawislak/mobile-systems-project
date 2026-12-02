@@ -62,6 +62,24 @@ export default function Schedule() {
         <Heading level={2} className="mb-6 text-center tracking-wider">
           Plan for {formatDate(currentDaySchedule.date)}
         </Heading>
+        {(currentDaySchedule.unscheduled_meals?.length ?? 0) > 0 && (
+          <div
+            role="status"
+            className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900"
+          >
+            <div className="font-semibold">
+              Some meals could not be scheduled
+            </div>
+
+            <div className="mt-1 text-sm capitalize">
+              {currentDaySchedule.unscheduled_meals?.join(", ")}
+            </div>
+
+            <p className="mt-2 text-sm">
+              No suitable meal stop could be fitted into your itinerary.
+            </p>
+          </div>
+        )}
 
         {/* Timeline */}
         <div className="relative">

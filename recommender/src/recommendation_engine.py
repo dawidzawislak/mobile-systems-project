@@ -16,6 +16,11 @@ from src.opening_hours_parser import (
 from src.category_matching import matches_any_category, matches_category
 from src.activity_filter import is_activity_allowed
 from src.availability_policy import can_assume_outdoor_access
+from src.schedule_policy import (
+    MEAL_WINDOWS,
+    get_meal_window,
+    get_attraction_duration_override,
+)
 
 
 class RecommendationEngine:
@@ -48,92 +53,50 @@ class RecommendationEngine:
         self,
         meal_types: List[str],
         day_start: datetime,
-        day_end: datetime
+        day_end: datetime,
     ) -> List[Tuple[datetime, str]]:
-        """
-        Calculate meal times by dividing the day into segments.
-        Ensures meals are separated by at least 2 hours.
-        
-        Args:
-            meal_types: List of meal types requested (e.g., ["breakfast", "lunch", "dinner"])
-            day_start: Start datetime of the day
-            day_end: End datetime of the day
-            
-        Returns:
-            List of tuples (meal_datetime, meal_type) for meals that can be scheduled
-        """
-        if not meal_types:
-            return []
-        
-        total_minutes = (day_end - day_start).total_seconds() / 60
-        num_meals = len(meal_types)
-        
-        # Need at least 30 min per meal + 120 min separation between meals
-        min_required_minutes = (num_meals * 30) + ((num_meals - 1) * self.MIN_MEAL_SEPARATION_MINUTES)
-        
-        if total_minutes < min_required_minutes:
-            # Not enough time for all meals with proper separation
-            # Try to fit as many as possible
-            scheduled_meals = []
-            current_time = day_start
-            
-            for meal_type in meal_types:
-                # Check if we have at least 30 minutes left
-                remaining_time = (day_end - current_time).total_seconds() / 60
-                
-                if remaining_time >= 30:
-                    scheduled_meals.append((current_time, meal_type))
-                    # Move forward by meal duration (90 min) + separation (120 min)
-                    current_time += timedelta(minutes=90 + self.MIN_MEAL_SEPARATION_MINUTES)
-                else:
-                    # Skip this meal, not enough time
-                    break
-            
-            return scheduled_meals
-        
-        # Divide the day into segments
-        # We have num_meals meals to place across the day
-        # Strategy: place meals evenly throughout the day
-        
+        """Schedule requested meals within their preferred time windows."""
+
         scheduled_meals = []
-        
-        # Calculate interval between meals
-        # Total time minus meal durations, divided by (num_meals + 1) for spacing
-        meal_duration_estimate = 90  # minutes
-        available_for_spacing = total_minutes - (num_meals * meal_duration_estimate)
-        interval = available_for_spacing / (num_meals + 1)
-        
-        current_time = day_start + timedelta(minutes=interval)
-        
-        for i, meal_type in enumerate(meal_types):
-            # Check if this meal time is valid (within day bounds)
-            if current_time >= day_end:
-                break
-            
-            # Check separation from previous meal (if any)
-            if scheduled_meals:
-                prev_meal_time = scheduled_meals[-1][0]
-                time_since_last_meal = (current_time - prev_meal_time).total_seconds() / 60
-                
-                if time_since_last_meal < self.MIN_MEAL_SEPARATION_MINUTES:
-                    # Try to adjust to minimum separation
-                    adjusted_time = prev_meal_time + timedelta(minutes=self.MIN_MEAL_SEPARATION_MINUTES)
-                    
-                    # Check if adjusted time still fits in the day
-                    remaining_after_adjusted = (day_end - adjusted_time).total_seconds() / 60
-                    
-                    if remaining_after_adjusted >= 30:
-                        current_time = adjusted_time
-                    else:
-                        # Skip this meal
-                        continue
-            
-            scheduled_meals.append((current_time, meal_type))
-            
-            # Move to next interval
-            if i < num_meals - 1:
-                current_time += timedelta(minutes=meal_duration_estimate + interval)
-        
+        requested_meals = {
+            meal_type.lower()
+            for meal_type in meal_types
+        }
+
+        next_allowed_time = day_start
+
+        for meal_type in MEAL_WINDOWS:
+            if meal_type not in requested_meals:
+                continue
+
+            window = get_meal_window(
+                meal_type,
+                day_start,
+                day_end,
+            )
+
+            if window is None:
+                continue
+
+            earliest, target, latest = window
+
+            scheduled_time = max(
+                earliest,
+                target,
+                next_allowed_time,
+            )
+
+            if scheduled_time > latest:
+                continue
+
+            scheduled_meals.append(
+                (scheduled_time, meal_type)
+            )
+
+            next_allowed_time = scheduled_time + timedelta(
+                minutes=self.MIN_MEAL_SEPARATION_MINUTES
+            )
+
         return scheduled_meals
     
     def calculate_distance(self, loc1: Location, loc2: Dict[str, float]) -> float:
@@ -366,21 +329,7 @@ class RecommendationEngine:
                 arrival_time,
             ):
                 continue
-            
-            # Check meal suitability
-            meal_suitability = self.parser.get_meal_suitability(place.get("opening_hours"))
-            
-            # Map meal type to suitability key
-            suitability_key = {
-                "breakfast": "breakfast",
-                "lunch": "lunch",
-                "dinner": "dinner",
-                "supper": "dinner"  # Supper uses dinner suitability
-            }.get(meal_type.lower(), "lunch")
-            
-            if not meal_suitability.get(suitability_key, False):
-                continue
-            
+                        
             place_food_categories = place.get('geoapify_categories', [])
             
             meal_defaults = default_preferences.get(meal_type.lower(), [])
@@ -463,27 +412,41 @@ class RecommendationEngine:
         current_time: datetime,
         end_of_day: datetime,
         is_food: bool = False,
+        latest_arrival: Optional[datetime] = None,
     ) -> Optional[Tuple[Dict, float, int, int]]:
         """Select the highest-ranked candidate with a feasible visit."""
 
         for place, distance_km in candidates:
             travel_time = calculate_travel_time(distance_km)
             arrival_time = current_time + timedelta(minutes=travel_time)
+            if latest_arrival is not None:
+                if arrival_time > latest_arrival:
+                    continue
 
             remaining_minutes = int(
                 (end_of_day - arrival_time).total_seconds() // 60
             )
 
-            min_duration, max_duration = self.parser.get_visit_time_range(
-                place.get("avg_visit_time"),
-                is_food=is_food,
+            duration_override = (
+                None if is_food
+                else get_attraction_duration_override(place)
             )
+
+            if duration_override is not None:
+                min_duration, max_duration = duration_override
+            else:
+                min_duration, max_duration = self.parser.get_visit_time_range(
+                    place.get("avg_visit_time"),
+                    is_food=is_food,
+                )
 
             if is_food:
                 max_duration = min(
                     max_duration,
                     max(90, min_duration),
                 )
+            else:
+                max_duration = (min_duration + max_duration) // 2
 
             max_duration = min(max_duration, remaining_minutes)
 
@@ -561,6 +524,25 @@ class RecommendationEngine:
             )
             
             used_meals = set()
+
+            meal_attempts = {
+                meal_type: meal_time
+                for meal_time, meal_type in meal_schedule
+            }
+
+            meal_deadlines = {}
+
+            for meal_type in meal_attempts:
+                window = get_meal_window(
+                    meal_type,
+                    day_datetime,
+                    end_of_day,
+                )
+
+                if window is not None:
+                    meal_deadlines[meal_type] = window[2]
+
+            next_meal_allowed = day_datetime
             
             # Generate integrated timeline
             current_location = start_location
@@ -569,25 +551,59 @@ class RecommendationEngine:
             timeline = []
             
             # Main loop: add attractions and insert meals when appropriate
+            # Main loop: add attractions and insert meals when appropriate
             while current_time < end_of_day:
-                # Check if we should insert a meal now
-                should_insert_meal = False
-                meal_to_insert = None
-                
-                for meal_time, meal_type in meal_schedule:
-                    if meal_type not in used_meals:
-                        # Check if we've reached or passed the scheduled meal time
-                        time_diff = (meal_time - current_time).total_seconds() / 60
-                        
-                        # Insert meal if we're within 30 minutes of the scheduled time
-                        # or if we've passed it (to catch up)
-                        if -30 <= time_diff <= 30:
-                            should_insert_meal = True
-                            meal_to_insert = (meal_time, meal_type)
-                            break
-                
-                if should_insert_meal and meal_to_insert:
+                pending_meals = sorted(
+                    (
+                        max(attempt_time, next_meal_allowed),
+                        meal_type,
+                    )
+                    for meal_type, attempt_time in meal_attempts.items()
+                    if meal_type not in used_meals
+                    and meal_type in meal_deadlines
+                    and max(
+                        current_time,
+                        attempt_time,
+                        next_meal_allowed,
+                    ) <= meal_deadlines[meal_type]
+                )
+
+                meal_to_insert = (
+                    pending_meals[0]
+                    if pending_meals
+                    and pending_meals[0][0] <= current_time
+                    else None
+                )
+
+                if meal_to_insert is not None:
                     meal_time, meal_type = meal_to_insert
+
+                    # Get restaurant near current location
+                    restaurant_tuples = self.get_restaurant_suggestions(
+                        location=current_location,
+                        meal_type=meal_type,
+                        meal_time=current_time,
+                        visited_ids=visited_ids,
+                        food_preferences=food_preferences,
+                        max_distance_km=3.0,
+                        limit=None,
+                    )
+
+                    selected_restaurant = self.select_feasible_visit(
+                        candidates=restaurant_tuples,
+                        current_time=current_time,
+                        end_of_day=end_of_day,
+                        is_food=True,
+                        latest_arrival=meal_deadlines[meal_type],
+                    )
+
+                    if selected_restaurant is not None:
+                        (
+                            rest_dict,
+                            distance_km,
+                            travel_time,
+                            visit_duration,
+                        ) = selected_restaurant
                     
                     # Get restaurant near current location
                     restaurant_tuples = self.get_restaurant_suggestions(
@@ -605,6 +621,7 @@ class RecommendationEngine:
                         current_time=current_time,
                         end_of_day=end_of_day,
                         is_food=True,
+                        latest_arrival=meal_deadlines[meal_type],
                     )
 
                     if selected_restaurant is not None:
@@ -617,6 +634,9 @@ class RecommendationEngine:
                         
                         # Add travel time
                         current_time += timedelta(minutes=travel_time)
+                        next_meal_allowed = current_time + timedelta(
+                            minutes=self.MIN_MEAL_SEPARATION_MINUTES
+                        )
                         
                         restaurant = Restaurant(
                             id=rest_dict.get("id", ""),
@@ -659,9 +679,16 @@ class RecommendationEngine:
                         )
                         continue
                     else:
-                        # No restaurant found, mark meal as used
-                        used_meals.add(meal_type)
+                        meal_attempts[meal_type] = (
+                            current_time + timedelta(minutes=15)
+                        )
+                        continue
                 
+                attraction_deadline = (
+                    min(end_of_day, pending_meals[0][0])
+                    if pending_meals
+                    else end_of_day
+                )
 
                 
                 # Get candidates based on current location
@@ -679,7 +706,7 @@ class RecommendationEngine:
                         for place, distance, _ in candidates
                     ),
                     current_time=current_time,
-                    end_of_day=end_of_day,
+                    end_of_day=attraction_deadline,
                 )
 
                 if selected_attraction is not None:
@@ -730,7 +757,10 @@ class RecommendationEngine:
                         lng=place_dict.get("lng")
                     )
                 else:
-                    break
+                    current_time = min(
+                        current_time + timedelta(minutes=15),
+                        attraction_deadline,
+                    )
             
             # Count attractions and meals
             total_attractions = sum(1 for item in timeline if item.item_type == "attraction")
@@ -743,7 +773,14 @@ class RecommendationEngine:
                 end_location=end_location,
                 timeline=timeline,
                 total_attractions=total_attractions,
-                total_meals=total_meals
+                total_meals=total_meals,
+                unscheduled_meals=[
+                    meal_type
+                    for meal_type in dict.fromkeys(
+                        meal.lower() for meal in day_request.meals
+                    )
+                    if meal_type not in used_meals
+                ],
             )
             
             schedule.append(day_schedule)

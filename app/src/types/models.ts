@@ -82,6 +82,7 @@ export interface DaySchedule {
   timeline: TimelineItem[];
   total_attractions: number;
   total_meals: number;
+  unscheduled_meals?: string[];
 }
 
 export interface ScheduleResponse {
