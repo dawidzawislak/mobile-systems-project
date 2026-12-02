@@ -5,6 +5,7 @@ from typing import List, Dict, Set, Tuple, Optional
 from datetime import datetime, timedelta, time
 from haversine import haversine, Unit
 from pymongo.database import Database
+from collections.abc import Iterable
 
 from src.models import Location, DayRequest, Place, Restaurant, DaySchedule, TimelineItem
 from src.opening_hours_parser import (
@@ -311,7 +312,7 @@ class RecommendationEngine:
         visited_ids: Set[str],
         food_preferences: List[str] = [],
         max_distance_km: float = 5.0,
-        limit: int = 5
+        limit: Optional[int] = 5
     ) -> List[Tuple[Dict, float]]:
         """
         Get restaurant suggestions for a specific meal.
@@ -455,6 +456,71 @@ class RecommendationEngine:
                     break
         
         return allocated
+
+    def select_feasible_visit(
+        self,
+        candidates: Iterable[Tuple[Dict, float]],
+        current_time: datetime,
+        end_of_day: datetime,
+        is_food: bool = False,
+    ) -> Optional[Tuple[Dict, float, int, int]]:
+        """Select the highest-ranked candidate with a feasible visit."""
+
+        for place, distance_km in candidates:
+            travel_time = calculate_travel_time(distance_km)
+            arrival_time = current_time + timedelta(minutes=travel_time)
+
+            remaining_minutes = int(
+                (end_of_day - arrival_time).total_seconds() // 60
+            )
+
+            min_duration, max_duration = self.parser.get_visit_time_range(
+                place.get("avg_visit_time"),
+                is_food=is_food,
+            )
+
+            if is_food:
+                max_duration = min(
+                    max_duration,
+                    max(90, min_duration),
+                )
+
+            max_duration = min(max_duration, remaining_minutes)
+
+            if max_duration < min_duration or max_duration <= 0:
+                continue
+
+            opening_hours = place.get("opening_hours")
+            categories = place.get("geoapify_categories") or []
+
+            if not is_food and can_assume_outdoor_access(
+                categories,
+                opening_hours,
+            ):
+                available_minutes = max_duration
+            else:
+                available_minutes = self.parser.get_open_minutes(
+                    opening_hours,
+                    arrival_time,
+                    max_duration,
+                )
+
+            visit_duration = min(
+                max_duration,
+                available_minutes,
+            )
+
+            if visit_duration < min_duration or visit_duration <= 0:
+                continue
+
+            return (
+                place,
+                distance_km,
+                travel_time,
+                visit_duration,
+            )
+
+        return None
     
     def generate_recommendations(
         self,
@@ -531,19 +597,23 @@ class RecommendationEngine:
                         visited_ids=visited_ids,
                         food_preferences=food_preferences,
                         max_distance_km=3.0,
-                        limit=1
+                        limit=None
                     )
                     
-                    if restaurant_tuples:
-                        rest_dict, distance_km = restaurant_tuples[0]
-                        
-                        # Calculate meal duration
-                        visit_duration = self.parser.adjust_visit_time(
-                            rest_dict.get("avg_visit_time"),
-                            90,
-                            is_food=True
-                        )
-                        travel_time = calculate_travel_time(distance_km)
+                    selected_restaurant = self.select_feasible_visit(
+                        candidates=restaurant_tuples,
+                        current_time=current_time,
+                        end_of_day=end_of_day,
+                        is_food=True,
+                    )
+
+                    if selected_restaurant is not None:
+                        (
+                            rest_dict,
+                            distance_km,
+                            travel_time,
+                            visit_duration,
+                        ) = selected_restaurant
                         
                         # Add travel time
                         current_time += timedelta(minutes=travel_time)
@@ -592,12 +662,7 @@ class RecommendationEngine:
                         # No restaurant found, mark meal as used
                         used_meals.add(meal_type)
                 
-                # Try to add an attraction
-                time_until_end = (end_of_day - current_time).total_seconds() / 60
-                
-                # Need at least 45 minutes for an attraction
-                if time_until_end < 45:
-                    break
+
                 
                 # Get candidates based on current location
                 candidates = self.get_candidate_places(
@@ -608,23 +673,22 @@ class RecommendationEngine:
                     max_distance_km=20.0
                 )
                 
-                if not candidates:
-                    break
-                
-                # Take the best candidate
-                place_dict, distance_km, score = candidates[0]
-                travel_time = calculate_travel_time(distance_km)
-                
-                # Adjust visit duration to fit available time
-                visit_duration = self.parser.adjust_visit_time(
-                    place_dict.get("avg_visit_time"),
-                    int(time_until_end - travel_time),
-                    is_food=False
+                selected_attraction = self.select_feasible_visit(
+                    candidates=(
+                        (place, distance)
+                        for place, distance, _ in candidates
+                    ),
+                    current_time=current_time,
+                    end_of_day=end_of_day,
                 )
-                
-                total_time = visit_duration + travel_time
-                
-                if total_time <= time_until_end:
+
+                if selected_attraction is not None:
+                    (
+                        place_dict,
+                        distance_km,
+                        travel_time,
+                        visit_duration,
+                    ) = selected_attraction
                     # Add the attraction
                     current_time += timedelta(minutes=travel_time)
                     

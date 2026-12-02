@@ -10,12 +10,12 @@ Handles formats like:
 - null or "closed"
 """
 import re
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from enum import Enum
 from typing import Optional, Dict, List, Tuple
 from zoneinfo import ZoneInfo
 
-from opening_hours import OpeningHours, ParserError
+from opening_hours import OpeningHours, ParserError, State
 
 class OpeningStatus(str, Enum):
     OPEN = "open"
@@ -146,6 +146,61 @@ class OpeningHoursParser:
         return (
             cls.get_status(opening_hours, check_datetime)
             == OpeningStatus.OPEN
+        )
+
+    @classmethod
+    def get_open_minutes(
+        cls,
+        opening_hours: Optional[str],
+        start: datetime,
+        max_minutes: int,
+    ) -> int:
+        """Return the continuously available visit time in minutes."""
+        if max_minutes <= 0:
+            return 0
+
+        if not isinstance(opening_hours, str):
+            return 0
+
+        expression = opening_hours.strip()
+
+        if not expression or expression.lower() in {"closed", "off"}:
+            return 0
+
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=cls.TIMEZONE)
+        else:
+            start = start.astimezone(cls.TIMEZONE)
+
+        end = start + timedelta(minutes=max_minutes)
+        cursor = start
+
+        try:
+            schedule = OpeningHours(
+                expression,
+                timezone=cls.TIMEZONE,
+                country=cls.COUNTRY,
+                coords=cls.COORDINATES,
+            )
+
+            for interval_start, interval_end, state, _ in schedule.intervals(
+                start,
+                end,
+            ):
+                if state != State.OPEN or interval_start > cursor:
+                    break
+
+                cursor = max(cursor, min(interval_end, end))
+
+                if cursor >= end:
+                    break
+
+        except (ParserError, SyntaxError, ValueError):
+            return 0
+
+        return max(
+            0,
+            int((cursor - start).total_seconds() // 60),
         )
     
     @classmethod

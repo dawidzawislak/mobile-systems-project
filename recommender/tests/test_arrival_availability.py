@@ -131,3 +131,169 @@ def test_later_opening_attraction_is_scheduled():
 
     assert timeline[1].place.id == "museum"
     assert timeline[1].scheduled_time == "09:22"
+
+def test_visit_is_shortened_to_closing_time():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "10:00-17:00",
+    )
+    museum["avg_visit_time"] = "30-90 min"
+
+    engine = make_engine([museum])
+
+    selected = engine.select_feasible_visit(
+        candidates=[(museum, 0.0)],
+        current_time=datetime(2026, 12, 2, 16, 30),
+        end_of_day=datetime(2026, 12, 2, 20, 0),
+    )
+
+    assert selected is not None
+    assert selected[3] == 30
+
+
+def test_next_candidate_is_used_when_first_closes_too_soon():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "10:00-17:00",
+    )
+
+    park = make_place(
+        "park",
+        ["leisure.park"],
+        "24/7",
+    )
+
+    engine = make_engine([museum, park])
+
+    selected = engine.select_feasible_visit(
+        candidates=[(museum, 0.0), (park, 0.0)],
+        current_time=datetime(2026, 12, 2, 16, 30),
+        end_of_day=datetime(2026, 12, 2, 20, 0),
+    )
+
+    assert selected is not None
+    assert selected[0]["id"] == "park"
+
+
+def test_meal_cannot_exceed_end_of_day():
+    restaurant = make_place(
+        "restaurant",
+        ["catering.restaurant"],
+        "24/7",
+    )
+
+    engine = make_engine([restaurant])
+
+    selected = engine.select_feasible_visit(
+        candidates=[(restaurant, 0.0)],
+        current_time=datetime(2026, 12, 2, 18, 30),
+        end_of_day=datetime(2026, 12, 2, 19, 0),
+        is_food=True,
+    )
+
+    assert selected is None
+
+
+def test_outdoor_visit_with_missing_hours_remains_allowed():
+    park = make_place(
+        "park",
+        ["leisure.park"],
+        None,
+    )
+
+    engine = make_engine([park])
+
+    selected = engine.select_feasible_visit(
+        candidates=[(park, 0.0)],
+        current_time=datetime(2026, 12, 2, 12, 0),
+        end_of_day=datetime(2026, 12, 2, 18, 0),
+    )
+
+    assert selected is not None
+    assert selected[3] == 60
+
+
+def test_generator_skips_infeasible_preferred_attraction():
+    museum = make_place(
+        "museum",
+        ["entertainment.museum"],
+        "24/7",
+    )
+    museum["avg_visit_time"] = "90-120 min"
+
+    park = make_place(
+        "park",
+        ["leisure.park"],
+        "24/7",
+    )
+    park["avg_visit_time"] = "30-30 min"
+
+    engine = make_engine(
+        [museum, park],
+        distance=0.0,
+    )
+
+    schedule = engine.generate_recommendations(
+        start_location=LOCATION,
+        end_location=LOCATION,
+        days=[
+            DayRequest(
+                date="2026-12-02",
+                start_time="16:00",
+                end_time="16:40",
+                meals=[],
+            )
+        ],
+        preferred_categories=["entertainment.museum"],
+        food_preferences=[],
+    )
+
+    assert len(schedule[0].timeline) == 1
+    assert schedule[0].timeline[0].place.id == "park"
+    assert schedule[0].timeline[0].end_time == "16:30"
+
+
+def test_generator_selects_feasible_fallback_restaurant():
+    indian = make_place(
+        "indian",
+        ["catering.restaurant.indian"],
+        "12:00-18:30",
+    )
+
+    french = make_place(
+        "french",
+        ["catering.restaurant.french"],
+        "24/7",
+    )
+
+    engine = make_engine(
+        [indian, french],
+        distance=0.0,
+    )
+
+    engine.calculate_meal_schedule = Mock(
+        return_value=[
+            (datetime(2026, 12, 2, 18, 0), "supper"),
+        ]
+    )
+
+    schedule = engine.generate_recommendations(
+        start_location=LOCATION,
+        end_location=LOCATION,
+        days=[
+            DayRequest(
+                date="2026-12-02",
+                start_time="18:00",
+                end_time="19:00",
+                meals=["supper"],
+            )
+        ],
+        preferred_categories=[],
+        food_preferences=["catering.restaurant.indian"],
+    )
+
+    assert len(schedule[0].timeline) == 1
+    assert schedule[0].timeline[0].restaurant.id == "french"
+    assert schedule[0].timeline[0].end_time == "19:00"

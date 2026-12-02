@@ -156,3 +156,31 @@ def test_timezone_conversion():
         "Mo-Fr 09:00-10:00",
         check_datetime,
     )
+
+@pytest.mark.parametrize(
+    ("opening_hours", "start", "max_minutes", "expected"),
+    [
+        ("24/7", "10:00", 120, 120),
+        ("10:00-17:00", "16:30", 120, 30),
+        ("10:00-17:00", "16:30", 30, 30),
+        ("10:00-17:00", "17:00", 120, 0),
+        ("10:00-17:00", "09:30", 120, 0),
+        ("09:00-12:00,14:00-18:00", "11:30", 180, 30),
+        ("09:00-12:00,14:00-18:00", "14:00", 60, 60),
+        ("closed", "10:00", 120, 0),
+        (None, "10:00", 120, 0),
+        ("24/7 unknown", "10:00", 120, 0),
+        ("invalid opening hours", "10:00", 120, 0),
+    ],
+)
+def test_continuous_open_minutes(
+    opening_hours,
+    start,
+    max_minutes,
+    expected,
+):
+    assert OpeningHoursParser.get_open_minutes(
+        opening_hours,
+        datetime.fromisoformat(f"2026-12-02T{start}"),
+        max_minutes,
+    ) == expected
