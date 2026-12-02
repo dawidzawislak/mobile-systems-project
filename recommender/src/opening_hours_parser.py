@@ -11,10 +11,23 @@ Handles formats like:
 """
 import re
 from datetime import datetime, time
+from enum import Enum
 from typing import Optional, Dict, List, Tuple
+from zoneinfo import ZoneInfo
+
+from opening_hours import OpeningHours, ParserError
+
+class OpeningStatus(str, Enum):
+    OPEN = "open"
+    CLOSED = "closed"
+    UNKNOWN = "unknown"
 
 class OpeningHoursParser:
     """Parser for opening hours strings."""
+    
+    TIMEZONE = ZoneInfo("Europe/Warsaw")
+    COUNTRY = "PL"
+    COORDINATES = (50.0614, 19.9372)
     
     DAYS = {
         'Mo': 0, 'Tu': 1, 'We': 2, 'Th': 3, 'Fr': 4, 'Sa': 5, 'Su': 6
@@ -78,92 +91,62 @@ class OpeningHoursParser:
         return (None, None)
     
     @classmethod
-    def is_open(cls, opening_hours: Optional[str], check_datetime: datetime) -> bool:
-        """
-        Check if a place is open at the given datetime.
-        
-        Args:
-            opening_hours: Opening hours string from the dataset
-            check_datetime: DateTime to check
-            
-        Returns:
-            True if open, False if closed or unable to parse
-        """
-        # Handle null or closed
-        if not opening_hours or opening_hours == "closed":
-            return False
-        
-        opening_hours = opening_hours.strip()
-        
-        # Handle special case "24/7"
-        if opening_hours == "24/7" or opening_hours == "Mo-Su 00:00-24:00":
-            return True
-        
-        check_day = check_datetime.weekday()
-        check_time = check_datetime.time()
-        check_month = check_datetime.month
-        
-        # Split by semicolon or comma for multiple rules
-        rules = re.split(r'[;,]', opening_hours)
-        
-        for rule in rules:
-            rule = rule.strip()
-            
-            if not rule or rule.lower() == 'off':
-                continue
-            
-            # Check if rule contains seasonal information
-            month_match = re.match(r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:-(\w+))?:?\s*(.+)', rule)
-            
-            if month_match:
-                start_month_str = month_match.group(1)
-                end_month_str = month_match.group(2) or start_month_str
-                rest_of_rule = month_match.group(3)
-                
-                start_month = cls.MONTHS.get(start_month_str)
-                end_month = cls.MONTHS.get(end_month_str)
-                
-                if start_month and end_month:
-                    # Check if current month is in range
-                    in_season = False
-                    if start_month <= end_month:
-                        in_season = start_month <= check_month <= end_month
-                    else:
-                        # Wrap around year (e.g., Nov-Mar)
-                        in_season = check_month >= start_month or check_month <= end_month
-                    
-                    if not in_season:
-                        continue
-                    
-                    rule = rest_of_rule
-            
-            # Parse day and time pattern: "Mo-Fr 08:00-20:00"
-            pattern = r'((?:Mo|Tu|We|Th|Fr|Sa|Su)(?:[-,](?:Mo|Tu|We|Th|Fr|Sa|Su))*)\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})'
-            match = re.search(pattern, rule)
-            
-            if match:
-                day_str = match.group(1)
-                start_time_str = match.group(2)
-                end_time_str = match.group(3)
-                
-                days = cls.parse_day_range(day_str)
-                
-                if check_day in days:
-                    start_time = cls.parse_time(start_time_str)
-                    end_time = cls.parse_time(end_time_str)
-                    
-                    if start_time and end_time:
-                        # Handle times that cross midnight
-                        if end_time < start_time:
-                            # e.g., 22:00-02:00
-                            if check_time >= start_time or check_time <= end_time:
-                                return True
-                        else:
-                            # Normal case
-                            if start_time <= check_time <= end_time:
-                                return True
-        
-        return False
+    def get_status(
+        cls,
+        opening_hours: Optional[str],
+        check_datetime: datetime,
+    ) -> OpeningStatus:
+        """Determine opening status using OpenStreetMap opening hours."""
+
+        if not isinstance(opening_hours, str):
+            return OpeningStatus.UNKNOWN
+
+        expression = opening_hours.strip()
+
+        if not expression:
+            return OpeningStatus.UNKNOWN
+
+        if expression.lower() in {"closed", "off"}:
+            return OpeningStatus.CLOSED
+
+        if check_datetime.tzinfo is None:
+            local_datetime = check_datetime.replace(
+                tzinfo=cls.TIMEZONE
+            )
+        else:
+            local_datetime = check_datetime.astimezone(
+                cls.TIMEZONE
+            )
+
+        try:
+            schedule = OpeningHours(
+                expression,
+                timezone=cls.TIMEZONE,
+                country=cls.COUNTRY,
+                coords=cls.COORDINATES,
+            )
+        except (ParserError, SyntaxError, ValueError):
+            return OpeningStatus.UNKNOWN
+
+        if schedule.is_open(local_datetime):
+            return OpeningStatus.OPEN
+
+        if schedule.is_closed(local_datetime):
+            return OpeningStatus.CLOSED
+
+        return OpeningStatus.UNKNOWN
+
+    @classmethod
+    def is_open(
+        cls,
+        opening_hours: Optional[str],
+        check_datetime: datetime,
+    ) -> bool:
+        """Return whether the place is confirmed to be open."""
+        return (
+            cls.get_status(opening_hours, check_datetime)
+            == OpeningStatus.OPEN
+        )
     
     @classmethod
     def get_meal_suitability(cls, opening_hours: Optional[str]) -> Dict[str, bool]:
