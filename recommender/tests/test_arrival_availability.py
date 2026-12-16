@@ -497,6 +497,29 @@ def test_empty_itinerary_returns_directly_to_destination():
     assert day.return_travel_time_min == 15
 
 
+def test_loads_places_once_for_multiple_days_with_meal_retries():
+    engine = make_engine([])
+
+    schedule = engine.generate_recommendations(
+        start_location=LOCATION,
+        end_location=LOCATION,
+        days=[
+            DayRequest(
+                date=date,
+                start_time="11:00",
+                end_time="16:00",
+                meals=["lunch"],
+            )
+            for date in ("2026-12-02", "2026-12-03")
+        ],
+        preferred_categories=[],
+        food_preferences=[],
+    )
+
+    assert [day.unscheduled_meals for day in schedule] == [["lunch"], ["lunch"]]
+    engine.db.places.find.assert_called_once_with()
+
+
 def test_impossible_direct_journey_is_rejected():
     from src.recommendation_engine import InvalidItineraryError
 

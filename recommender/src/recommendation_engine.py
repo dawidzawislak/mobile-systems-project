@@ -1,6 +1,8 @@
 """
 Recommendation engine for suggesting places to visit.
 """
+import logging
+from time import perf_counter
 from typing import List, Dict, Set, Tuple, Optional
 from datetime import datetime, timedelta, time
 from haversine import haversine, Unit
@@ -21,6 +23,9 @@ from src.schedule_policy import (
     get_meal_window,
     get_attraction_duration_override,
 )
+
+logger = logging.getLogger("uvicorn.error").getChild("recommender")
+
 
 class InvalidItineraryError(ValueError):
     """Raised when an itinerary cannot meet basic travel constraints."""
@@ -165,7 +170,9 @@ class RecommendationEngine:
         date: datetime,
         visited_ids: Set[str],
         preferred_categories: List[str],
-        max_distance_km: float = 10.0
+        max_distance_km: float = 10.0,
+        *,
+        places: Optional[List[Dict]] = None,
     ) -> List[Tuple[Dict, float, float]]:
         """
         Return preferred attractions first, followed by suitable fallbacks.
@@ -178,9 +185,10 @@ class RecommendationEngine:
         preferred_candidates = []
         fallback_candidates = []
 
-        all_places = list(self.db.places.find())
+        if places is None:
+            places = list(self.db.places.find())
 
-        for place in all_places:
+        for place in places:
             if place.get("id") in visited_ids:
                 continue
 
@@ -277,7 +285,9 @@ class RecommendationEngine:
         visited_ids: Set[str],
         food_preferences: List[str] = [],
         max_distance_km: float = 5.0,
-        limit: Optional[int] = 5
+        limit: Optional[int] = 5,
+        *,
+        places: Optional[List[Dict]] = None,
     ) -> List[Tuple[Dict, float]]:
         """
         Get restaurant suggestions for a specific meal.
@@ -295,10 +305,10 @@ class RecommendationEngine:
             "supper": ["catering.restaurant", "catering.pub"]
         }
         
-        # Query all places
-        all_places = list(self.db.places.find())
+        if places is None:
+            places = list(self.db.places.find())
         
-        for place in all_places:
+        for place in places:
             # Skip if already visited
             if place.get("id") in visited_ids:
                 continue
@@ -544,18 +554,21 @@ class RecommendationEngine:
         days: List[DayRequest],
         preferred_categories: List[str],
         food_preferences: List[str],
+        *,
+        request_id: str = "-",
     ) -> List[DaySchedule]:
         """Generate feasible daily itineraries with return travel."""
 
         schedule = []
         visited_ids: Set[str] = set()
+        places = None
 
         direct_travel_time = self.get_return_travel_time(
             start_location,
             end_location,
         )
 
-        for day_request in days:
+        for day_index, day_request in enumerate(days, start=1):
             current_date = datetime.strptime(
                 day_request.date,
                 "%Y-%m-%d",
@@ -589,6 +602,18 @@ class RecommendationEngine:
                 raise InvalidItineraryError(
                     f"Insufficient travel time on {day_request.date}"
                 )
+
+            if places is None:
+                load_started_at = perf_counter()
+                logger.info("recommend places_load_started request_id=%s", request_id)
+                places = list(self.db.places.find())
+                logger.info(
+                    "recommend places_load_finished request_id=%s places=%d elapsed_s=%.3f",
+                    request_id, len(places), perf_counter() - load_started_at,
+                )
+
+            day_started_at = perf_counter()
+            logger.info("recommend day_started request_id=%s day=%d", request_id, day_index)
 
             meal_schedule = self.calculate_meal_schedule(
                 meal_types=day_request.meals,
@@ -657,6 +682,7 @@ class RecommendationEngine:
                         food_preferences=food_preferences,
                         max_distance_km=3.0,
                         limit=None,
+                        places=places,
                     )
 
                     selected_restaurant = self.select_feasible_visit(
@@ -749,6 +775,7 @@ class RecommendationEngine:
                     visited_ids=visited_ids,
                     preferred_categories=preferred_categories,
                     max_distance_km=5.0,
+                    places=places,
                 )
 
                 selected_attraction = self.select_feasible_visit(
@@ -861,5 +888,10 @@ class RecommendationEngine:
             )
 
             schedule.append(day_schedule)
+            logger.info(
+                "recommend day_finished request_id=%s day=%d attractions=%d meals=%d elapsed_s=%.3f",
+                request_id, day_index, total_attractions, total_meals,
+                perf_counter() - day_started_at,
+            )
 
         return schedule
