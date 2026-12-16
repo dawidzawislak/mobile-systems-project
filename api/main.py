@@ -1,9 +1,14 @@
+import asyncio
+import logging
+import os
+from time import perf_counter
+from uuid import uuid4
+
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Response
 from fastapi.middleware.cors import CORSMiddleware
 import httpx
-import os
 
-import asyncio
+logger = logging.getLogger("uvicorn.error").getChild("api")
 
 app = FastAPI(
     title="LOCAL ROUTE API"
@@ -52,26 +57,47 @@ async def get_recommendations(request: dict):
     Proxy endpoint to recommender service.
     Forwards recommendation requests to the recommender microservice.
     """
+    request_id = uuid4().hex
+    started_at = perf_counter()
+    logger.info("recommend proxy_started request_id=%s", request_id)
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
                 f"{RECOMMENDER_URL}/api/recommend",
-                json=request
+                json=request,
+                headers={"X-Request-ID": request_id},
             )
             response.raise_for_status()
-            return response.json()
+            result = response.json()
+            logger.info(
+                "recommend proxy_finished request_id=%s status=%d elapsed_s=%.3f",
+                request_id, response.status_code, perf_counter() - started_at,
+            )
+            return result
             
     except httpx.HTTPStatusError as e:
+        logger.warning(
+            "recommend proxy_failed request_id=%s status=%d elapsed_s=%.3f",
+            request_id, e.response.status_code, perf_counter() - started_at,
+        )
         raise HTTPException(
             status_code=e.response.status_code,
             detail=f"Recommender service error: {e.response.text}"
         )
     except httpx.RequestError as e:
+        logger.warning(
+            "recommend proxy_failed request_id=%s status=503 error=%s elapsed_s=%.3f",
+            request_id, type(e).__name__, perf_counter() - started_at,
+        )
         raise HTTPException(
             status_code=503,
             detail=f"Could not connect to recommender service: {str(e)}"
         )
     except Exception as e:
+        logger.error(
+            "recommend proxy_failed request_id=%s status=500 error=%s elapsed_s=%.3f",
+            request_id, type(e).__name__, perf_counter() - started_at,
+        )
         raise HTTPException(
             status_code=500,
             detail=f"Error processing recommendation: {str(e)}"

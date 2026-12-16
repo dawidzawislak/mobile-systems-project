@@ -1,18 +1,25 @@
 """
 FastAPI application for recommendation service.
 """
+import logging
 import os
-from fastapi import FastAPI, HTTPException
+import re
+from time import perf_counter
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pymongo import MongoClient
 from contextlib import asynccontextmanager
 
-from src.models import RecommendRequest, RecommendResponse, DaySchedule
+from src.models import RecommendRequest, RecommendResponse
 from src.recommendation_engine import (
     RecommendationEngine,
     InvalidItineraryError,
 )
 
+logger = logging.getLogger("uvicorn.error").getChild("recommender")
 
 # Global database client
 db_client = None
@@ -29,18 +36,18 @@ async def lifespan(app: FastAPI):
     mongodb_url = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
     mongodb_db = os.getenv("MONGODB_DB", "places_db")
     
-    print(f"Connecting to MongoDB at {mongodb_url}")
+    logger.info("Initializing MongoDB client")
     db_client = MongoClient(mongodb_url)
     db = db_client[mongodb_db]
     engine = RecommendationEngine(db)
-    print(f"✅ Connected to MongoDB database: {mongodb_db}")
+    logger.info("Recommendation engine initialized")
     
     yield
     
     # Shutdown: Close MongoDB connection
     if db_client:
         db_client.close()
-        print("MongoDB connection closed")
+        logger.info("MongoDB client closed")
 
 
 app = FastAPI(
@@ -99,16 +106,19 @@ def health():
 
 
 @app.post("/api/recommend", response_model=RecommendResponse)
-def get_recommendations(request: RecommendRequest):
-    """
-    Generate place recommendations based on user preferences.
-    
-    Args:
-        request: Recommendation request with dates, locations, and preferences
-        
-    Returns:
-        RecommendResponse with daily schedule of attractions and restaurants
-    """
+def get_recommendations(
+    request: RecommendRequest,
+    request_id: Annotated[str, Header(alias="X-Request-ID")] = "",
+):
+    """Generate a daily schedule from the requested preferences."""
+    if not re.fullmatch(r"[0-9a-f]{32}", request_id):
+        request_id = uuid4().hex
+
+    started_at = perf_counter()
+    logger.info(
+        "recommend started request_id=%s days=%d",
+        request_id, len(request.days),
+    )
     try:
         if not engine:
             raise HTTPException(status_code=503, detail="Recommendation engine not initialized")
@@ -126,27 +136,43 @@ def get_recommendations(request: RecommendRequest):
             end_location=request.end_location,
             days=request.days,
             preferred_categories=request.preferred_categories,
-            food_preferences=request.food_preferences
+            food_preferences=request.food_preferences,
+            request_id=request_id,
         )
         
         # Calculate totals
         total_attractions = sum(day.total_attractions for day in schedule)
-        total_meals = sum(day.total_meals for day in schedule)
-        
-        return RecommendResponse(
+        response = RecommendResponse(
             schedule=schedule,
             total_days=len(schedule),
             total_attractions=total_attractions
         )
+        logger.info(
+            "recommend finished request_id=%s elapsed_s=%.3f",
+            request_id, perf_counter() - started_at,
+        )
+        return response
         
-    except HTTPException:
+    except HTTPException as e:
+        logger.warning(
+            "recommend rejected request_id=%s status=%d elapsed_s=%.3f",
+            request_id, e.status_code, perf_counter() - started_at,
+        )
         raise
     except InvalidItineraryError as e:
+        logger.warning(
+            "recommend rejected request_id=%s status=422 elapsed_s=%.3f",
+            request_id, perf_counter() - started_at,
+        )
         raise HTTPException(
             status_code=422,
             detail=str(e),
         ) from e
     except Exception as e:
+        logger.error(
+            "recommend failed request_id=%s error=%s elapsed_s=%.3f",
+            request_id, type(e).__name__, perf_counter() - started_at,
+        )
         raise HTTPException(
             status_code=500,
             detail=f"Error generating recommendations: {str(e)}"
