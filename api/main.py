@@ -26,6 +26,8 @@ app.add_middleware(
 # Get recommender service URL from environment
 RECOMMENDER_URL = os.getenv("RECOMMENDER_URL", "http://localhost:8001")
 AI_SERVICE_URL = os.getenv("AI_SERVICE_URL", "http://localhost:8002")
+RECOMMENDER_BASE_TIMEOUT_SECONDS = 30.0
+RECOMMENDER_READ_SECONDS_PER_DAY = 7.0
 
 @app.get("/")
 def health_check():
@@ -59,9 +61,19 @@ async def get_recommendations(request: dict):
     """
     request_id = uuid4().hex
     started_at = perf_counter()
-    logger.info("recommend proxy_started request_id=%s", request_id)
+    days = request.get("days")
+    day_count = len(days) if isinstance(days, list) else 0
+    read_timeout = max(
+        RECOMMENDER_BASE_TIMEOUT_SECONDS,
+        day_count * RECOMMENDER_READ_SECONDS_PER_DAY,
+    )
+    timeout = httpx.Timeout(RECOMMENDER_BASE_TIMEOUT_SECONDS, read=read_timeout)
+    logger.info(
+        "recommend proxy_started request_id=%s days=%d read_timeout_s=%.0f",
+        request_id, day_count, read_timeout,
+    )
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 f"{RECOMMENDER_URL}/api/recommend",
                 json=request,
